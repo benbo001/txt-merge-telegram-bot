@@ -13,10 +13,7 @@ export default {
       return new Response("Not Found", { status: 404 });
     }
 
-    const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
-    if (secret !== env.WEBHOOK_SECRET) {
-      return new Response("Unauthorized", { status: 401 });
-    }
+
 
     const update = await request.json();
     await handleUpdate(update, env);
