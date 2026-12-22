@@ -4,7 +4,7 @@ const TELEGRAM_API = "https://api.telegram.org";
 const MENU = {
   inline_keyboard: [
     [{ text: "两行合并", callback_data: "mode:merge" }],
-    [{ text: "合并 + 拆包 1000 行", callback_data: "mode:merge_split:1000" }],
+    [{ text: "合并 + 拆包 500 行", callback_data: "mode:merge_split:500" }],
     [{ text: "拆包 1000 行", callback_data: "mode:split:1000" }],
     [{ text: "拆包 500 行", callback_data: "mode:split:500" }],
     [{ text: "拆包 200 行", callback_data: "mode:split:200" }],
@@ -35,6 +35,7 @@ export default {
     }
 
     let update;
+
     try {
       update = await request.json();
     } catch {
@@ -80,6 +81,7 @@ async function handleUpdate(update, env) {
   }
 
   const fileName = document.file_name || "input.txt";
+
   const isTxt =
     fileName.toLowerCase().endsWith(".txt") ||
     document.mime_type === "text/plain";
@@ -111,6 +113,7 @@ async function handleUpdate(update, env) {
       "文件超过 20 MB 下载限制，请拆分后再发送。",
       { reply_markup: MENU }
     );
+
     await env.BOT_SETTINGS.delete(key);
     return;
   }
@@ -170,21 +173,23 @@ async function handleUpdate(update, env) {
         .replace(/[^\p{L}\p{N}._-]/gu, "_")
         .slice(0, 80) || "converted";
 
+    // 普通两行合并
     if (mode === "merge") {
       await mergeFile(env, chatId, lines, safeBase);
 
-    } else if (mode === "merge_split:1000") {
-      // 先两行合并，再按 1000 行拆包
+    // 两行合并 + 拆包 500 行
+    } else if (mode === "merge_split:500") {
       const mergedLines = mergeLines(lines);
 
       await splitFile(
         env,
         chatId,
         mergedLines,
-        1000,
+        500,
         `${safeBase}_两行合并`
       );
 
+    // 普通拆包
     } else {
       const size = Number(mode);
 
@@ -234,9 +239,9 @@ async function handleCallback(query, env) {
     mode = "merge";
     description = "两行合并";
 
-  } else if (data === "mode:merge_split:1000") {
-    mode = "merge_split:1000";
-    description = "两行合并 + 每包 1000 行";
+  } else if (data === "mode:merge_split:500") {
+    mode = "merge_split:500";
+    description = "两行合并 + 每包 500 行";
 
   } else if (data === "mode:split:1000") {
     mode = "1000";
@@ -310,7 +315,7 @@ function mergeLines(lines) {
   return result;
 }
 
-// 两行合并并发送一个文件
+// 两行合并并发送文件
 async function mergeFile(env, chatId, lines, baseName) {
   const result = mergeLines(lines);
 
