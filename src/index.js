@@ -4,6 +4,7 @@ const TELEGRAM_API = "https://api.telegram.org";
 const MENU = {
   inline_keyboard: [
     [{ text: "两行合并", callback_data: "mode:merge" }],
+    [{ text: "合并 + 拆包 1000 行", callback_data: "mode:merge_split:1000" }],
     [{ text: "拆包 1000 行", callback_data: "mode:split:1000" }],
     [{ text: "拆包 500 行", callback_data: "mode:split:500" }],
     [{ text: "拆包 200 行", callback_data: "mode:split:200" }],
@@ -51,7 +52,6 @@ export default {
 };
 
 async function handleUpdate(update, env) {
-  // 用户点击功能按钮
   if (update.callback_query) {
     await handleCallback(update.callback_query, env);
     return;
@@ -91,7 +91,6 @@ async function handleUpdate(update, env) {
     return;
   }
 
-  // 读取用户选择的功能
   const key = `mode:${chatId}`;
   const mode = await env.BOT_SETTINGS.get(key);
 
@@ -106,9 +105,12 @@ async function handleUpdate(update, env) {
   }
 
   if (document.file_size && document.file_size > 20 * 1024 * 1024) {
-    await sendMessage(env, chatId, "文件超过 20 MB 下载限制，请拆分后再发送。", {
-      reply_markup: MENU,
-    });
+    await sendMessage(
+      env,
+      chatId,
+      "文件超过 20 MB 下载限制，请拆分后再发送。",
+      { reply_markup: MENU }
+    );
     await env.BOT_SETTINGS.delete(key);
     return;
   }
@@ -117,7 +119,11 @@ async function handleUpdate(update, env) {
   await env.BOT_SETTINGS.delete(key);
 
   try {
-    await sendMessage(env, chatId, "收到 TXT 文件，正在处理，请稍等……");
+    await sendMessage(
+      env,
+      chatId,
+      "收到 TXT 文件，正在处理，请稍等……"
+    );
 
     const fileInfo = await telegramCall(env, "getFile", {
       file_id: document.file_id,
@@ -133,7 +139,9 @@ async function handleUpdate(update, env) {
     const fileResponse = await fetch(downloadUrl);
 
     if (!fileResponse.ok) {
-      throw new Error(`下载文件失败：HTTP ${fileResponse.status}`);
+      throw new Error(
+        `下载文件失败：HTTP ${fileResponse.status}`
+      );
     }
 
     const bytes = await fileResponse.arrayBuffer();
@@ -145,9 +153,13 @@ async function handleUpdate(update, env) {
     let input;
 
     try {
-      input = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      input = new TextDecoder("utf-8", {
+        fatal: true,
+      }).decode(bytes);
     } catch {
-      throw new Error("文件不是 UTF-8 编码，请另存为 UTF-8 后重试");
+      throw new Error(
+        "文件不是 UTF-8 编码，请另存为 UTF-8 后重试"
+      );
     }
 
     const lines = getLines(input);
@@ -160,6 +172,19 @@ async function handleUpdate(update, env) {
 
     if (mode === "merge") {
       await mergeFile(env, chatId, lines, safeBase);
+
+    } else if (mode === "merge_split:1000") {
+      // 先两行合并，再按 1000 行拆包
+      const mergedLines = mergeLines(lines);
+
+      await splitFile(
+        env,
+        chatId,
+        mergedLines,
+        1000,
+        `${safeBase}_两行合并`
+      );
+
     } else {
       const size = Number(mode);
 
@@ -167,12 +192,21 @@ async function handleUpdate(update, env) {
         throw new Error("拆包设置无效，请重新选择功能");
       }
 
-      await splitFile(env, chatId, lines, size, safeBase);
+      await splitFile(
+        env,
+        chatId,
+        lines,
+        size,
+        safeBase
+      );
     }
 
-    await sendMessage(env, chatId, "本次文件处理完成！请选择下一个功能：", {
-      reply_markup: MENU,
-    });
+    await sendMessage(
+      env,
+      chatId,
+      "本次文件处理完成！请选择下一个功能：",
+      { reply_markup: MENU }
+    );
 
   } catch (err) {
     console.error("文件处理错误：", err);
@@ -199,12 +233,19 @@ async function handleCallback(query, env) {
   if (data === "mode:merge") {
     mode = "merge";
     description = "两行合并";
+
+  } else if (data === "mode:merge_split:1000") {
+    mode = "merge_split:1000";
+    description = "两行合并 + 每包 1000 行";
+
   } else if (data === "mode:split:1000") {
     mode = "1000";
     description = "每包 1000 行";
+
   } else if (data === "mode:split:500") {
     mode = "500";
     description = "每包 500 行";
+
   } else if (data === "mode:split:200") {
     mode = "200";
     description = "每包 200 行";
@@ -216,10 +257,11 @@ async function handleCallback(query, env) {
 
   if (!mode) return;
 
-  // 每个聊天分别保存选择，有效期一小时
-  await env.BOT_SETTINGS.put(`mode:${chatId}`, mode, {
-    expirationTtl: 3600,
-  });
+  await env.BOT_SETTINGS.put(
+    `mode:${chatId}`,
+    mode,
+    { expirationTtl: 3600 }
+  );
 
   await sendMessage(
     env,
@@ -253,8 +295,8 @@ function getLines(input) {
   return normalized.split("\n");
 }
 
-// 两行合并
-async function mergeFile(env, chatId, lines, baseName) {
+// 两行合并，返回合并后的行数组
+function mergeLines(lines) {
   const result = [];
 
   for (let i = 0; i < lines.length; i += 2) {
@@ -264,6 +306,13 @@ async function mergeFile(env, chatId, lines, baseName) {
         : lines[i]
     );
   }
+
+  return result;
+}
+
+// 两行合并并发送一个文件
+async function mergeFile(env, chatId, lines, baseName) {
+  const result = mergeLines(lines);
 
   const output = result.join("\n");
   const outputBytes = new TextEncoder().encode(output);
@@ -302,8 +351,7 @@ async function splitFile(env, chatId, lines, size, baseName) {
     const end = Math.min(start + size, lines.length);
     const part = lines.slice(start, end);
 
-    const output = part.join("\n");
-    const outputBytes = encoder.encode(output);
+    const outputBytes = encoder.encode(part.join("\n"));
 
     if (outputBytes.byteLength > 49 * 1024 * 1024) {
       throw new Error(`第 ${i + 1} 包超过发送大小限制`);
@@ -339,7 +387,9 @@ async function telegramCall(env, method, payload) {
     `${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+      },
       body: JSON.stringify(payload),
     }
   );
@@ -365,11 +415,18 @@ async function sendMessage(env, chatId, text, extra = {}) {
 }
 
 // 发送 TXT 文件
-async function sendDocument(env, chatId, bytes, filename, caption) {
+async function sendDocument(
+  env,
+  chatId,
+  bytes,
+  filename,
+  caption
+) {
   const form = new FormData();
 
   form.set("chat_id", String(chatId));
   form.set("caption", caption);
+
   form.set(
     "document",
     new Blob([bytes], { type: "text/plain" }),
